@@ -61,7 +61,7 @@ Subscribe::BuildSubsUpdate(RepeatedPtrField<Update>* updateList,
 
     for (auto n : sr_trees->findXPath(fullpath.c_str())) {
       update = updateList->Add();
-      xpath_to_gnmi(n.path(), *update->mutable_path());
+      node_get_gnmi_path(n, *update->mutable_path());
       auto status = encodef->encode(encoding, n, update->mutable_val());
       if (!status.ok()) {
         updateList->Clear();
@@ -211,22 +211,19 @@ Subscribe::BuildSubscribeNotificationForChanges(Notification *notification,
     changes_path += "//.";
     auto iter = session.getChanges(changes_path.c_str());
     for (const auto& change : iter) {
+      auto node_path = change.node.path();
       if (!last_change.first.empty() &&
           last_change.second == change.operation &&
           // If we have the identifier of one leaf as a substring of another at the same level,
           // we can confuse between the two.
           // for example searching for "ike-connection" and finding "ike-connection-up".
           // So search with "/" suffixed and prevent this mix-up.
-          (change.node.path().rfind(last_change.first + "/", 0) == 0 ||
-           change.node.path() == last_change.first)
+          (node_path.rfind(last_change.first + "/", 0) == 0 ||
+           node_path == last_change.first)
          ) {
         continue;
       }
-      last_change = make_pair(change.node.path(), change.operation);
-
-      auto val = change.node.printStr(libyang::DataFormat::JSON, libyang::PrintFlags::WithSiblings).value();
-      BOOST_LOG_TRIVIAL(debug) << "Subscribe notification, operation: " << change.operation
-          << ", path: " << change.node.path() << ", value: " << val;
+      last_change = make_pair(node_path, change.operation);
 
       // Also done for updated nodes due to gNMI spec §3.5.2.3:
       // > To replace the contents of an entire node within the tree, the target populates
@@ -235,13 +232,13 @@ Subscribe::BuildSubscribeNotificationForChanges(Notification *notification,
       if (change.operation != sysrepo::ChangeOperation::Created) {
         auto path_p = deleteList->Add();
         Path path;
-        xpath_to_gnmi(change.node.path(), path);
+        node_get_gnmi_path(change.node, path);
         *path_p = path;
       }
       if (change.operation != sysrepo::ChangeOperation::Deleted) {
         auto update = updateList->Add();
 
-        xpath_to_gnmi(change.node.path(), *update->mutable_path());
+        node_get_gnmi_path(change.node, *update->mutable_path());
         // Remove all of the attributes from nodes which we don't need and may confuse parsers of the JSON when
         // using that encoding.
         auto opts = static_cast<uint32_t>(libyang::DuplicationOptions::NoMeta) |

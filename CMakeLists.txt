@@ -12,10 +12,11 @@ set(SYSREPO-GNXI_MICRO_VERSION 0)
 
 set(SYSREPO-GNXI_VERSION ${SYSREPO-GNXI_MAJOR_VERSION}.${SYSREPO-GNXI_MINOR_VERSION}.${SYSREPO-GNXI_MICRO_VERSION})
 
-#C++11 is required by gNXI, we need c++14 for other stuff
+#C++11 is required by gNXI, we need c++20 for other stuff
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(GNUInstallDirs)
+include(CheckIncludeFileCXX)
 
 # DEPENDENCIES
 ##############
@@ -24,7 +25,20 @@ include(GNUInstallDirs)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/CmakeModules")
 
 find_package(PkgConfig) #official cmake module
-find_package(Boost REQUIRED log system chrono) #just boost log, system and chrono libraries
+find_package(Boost REQUIRED log system) #just boost-log and boost-system libraries
+find_package(Catch2 CONFIG REQUIRED)
+message(STATUS "Catch2 found (version ${Catch2_VERSION})")
+LIST(APPEND CMAKE_REQUIRED_INCLUDES "/usr/include/catch2")
+if(Catch2_VERSION_MAJOR EQUAL 3)
+    check_include_file_cxx("catch_all.hpp" CATCH_HEADER_FOUND)
+    add_definitions(-DUSE_CATCH_ALL)
+    set(CATCH2_LIBRARY Catch2)
+else()
+    check_include_file_cxx("catch.hpp" CATCH_HEADER_FOUND)
+endif()
+if(NOT CATCH_HEADER_FOUND)
+    message(FATAL_ERROR "No usable Catch2 header found")
+endif()
 
 pkg_check_modules(SYSREPOC REQUIRED sysrepo>=2.2.14 IMPORTED_TARGET)
 
@@ -39,7 +53,7 @@ include(CodeCoverage)
 
 # set compiler and linker flags
 set(RIGOROUS_C_FLAGS "-Wlogical-op -Wold-style-cast")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -std=c++14 -g ${RIGOROUS_C_FLAGS}")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -Wno-deprecated-declarations -std=c++20 -g ${RIGOROUS_C_FLAGS}")
 set(CMAKE_CXX_FLAGS_RELEASE "-DNDEBUG -O2")
 set(CMAKE_CXX_FLAGS_DEBUG   "-O0")
 
@@ -161,6 +175,7 @@ target_link_libraries(gnxi_server_test gnmi
                       ${LIBYANG_LIBRARIES}
                       ${LIBYANGC_LIBRARIES}
                       ${SYSTEMD_LIBRARIES}
+                      ${CATCH2_LIBRARY}
                       gcov
 )
 

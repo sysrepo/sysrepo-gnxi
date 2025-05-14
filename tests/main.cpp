@@ -20,7 +20,6 @@
 #include <boost/filesystem.hpp>
 
 #define CATCH_CONFIG_RUNNER
-#include <catch2/catch.hpp>
 
 #include <sysrepo-cpp/Subscription.hpp>
 

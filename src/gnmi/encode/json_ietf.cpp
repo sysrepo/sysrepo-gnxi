@@ -142,6 +142,11 @@ string Encode::json_encode(libyang::DataNode node)
 
   if (node.schema().nodeType() == NodeType::Leaf)
     data = node.printStr(DataFormat::JSON, PrintFlags::BareTopLeaf).value();
+  else if (node.schema().nodeType() == NodeType::Leaflist)
+    // FIXME: this is not correct - we don't have the current value of the whole leaflist
+    // available and, in addition, libyang doesn't return plausible JSON for it with any
+    // combination of flags
+    data = "[]";
   else {
     // In case the node has no children
     data = "{}";

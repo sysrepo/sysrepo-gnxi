@@ -16,10 +16,11 @@
 
 #include <unistd.h>
 
+#include <barrier>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <thread>
-#include <catch2/catch.hpp>
 
 #include <grpcpp/grpcpp.h>
 
@@ -63,6 +64,9 @@ TEST_CASE("Top-level Get request", "[get]") {
   CHECK(found);
 }
 
+#define NUM_THREADS 20
+static std::barrier sync_barrier(NUM_THREADS);
+
 static void
 single_get()
 {
@@ -70,11 +74,20 @@ single_get()
   GetRequest request;
   GetResponse response;
   bool found = false;
+  static std::mutex catch2_mutex;
+
+  // wait for all threads to be spawned.
+  sync_barrier.arrive_and_wait();
 
   request.set_encoding(gnmi::Encoding::JSON_IETF);
   xpath_to_path("/", request.add_path());
 
   auto status = client->Get(&ctx, request, &response);
+
+  // Due to https://github.com/catchorg/Catch2/issues/2935
+  // CHECK and REQUIRE API are not multi-thread safe!!!
+  // So, just make the checking synchronous.
+  std::lock_guard<std::mutex> guard(catch2_mutex);
   CHECK(status.ok());
 
   CHECK(!response.has_error());
@@ -96,7 +109,6 @@ single_get()
 }
 
 TEST_CASE("Top-level multiple parallel Get requests", "[get]") {
-  #define NUM_THREADS 20
   std::thread threads[NUM_THREADS];
   for (auto i=0; i < NUM_THREADS; i++) {
     threads[i] = std::thread(single_get);
@@ -105,6 +117,7 @@ TEST_CASE("Top-level multiple parallel Get requests", "[get]") {
     threads[i].join();
   }
 }
+#undef NUM_THREADS
 
 TEST_CASE("Get request of all module oper state", "[get]") {
   ClientContext ctx;

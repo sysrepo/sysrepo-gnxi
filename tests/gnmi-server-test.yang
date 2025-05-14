@@ -100,6 +100,10 @@ module gnmi-server-test {
       leaf counter2 {
         type uint64;
       }
+
+      leaf-list ll {
+        type string;
+      }
     }
 
     container cargo {

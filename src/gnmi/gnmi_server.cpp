@@ -87,6 +87,9 @@ void RunServer(string bind_addr, shared_ptr<ServerCredentials> cred, sysrepo::Co
 {
   // Get log environment variable
   get_log_env();
+  // Get the maximum message size for Rx and Tx over gRPC configured in the environment.
+  const char *max_msg_size_kbytes = std::getenv("GNMI_MAX_MSG_SIZE_KB");
+  int GNMI_MAX_MSG_SIZE = atoi(max_msg_size_kbytes ? max_msg_size_kbytes : "65536");
 
   try {
     GNMIService gnmi(sr_conn); //gNMI Service
@@ -94,6 +97,11 @@ void RunServer(string bind_addr, shared_ptr<ServerCredentials> cred, sysrepo::Co
     ServerBuilder builder;
     builder.AddListeningPort(bind_addr, cred);
     builder.RegisterService(&gnmi);
+
+    builder.SetMaxReceiveMessageSize(GNMI_MAX_MSG_SIZE * 1024);
+    builder.SetMaxSendMessageSize(GNMI_MAX_MSG_SIZE * 1024);
+    BOOST_LOG_TRIVIAL(info) << "Server MaxMsgSize " << GNMI_MAX_MSG_SIZE << " KB";
+
     g_state.server = builder.BuildAndStart();
     ready.set_value();
 

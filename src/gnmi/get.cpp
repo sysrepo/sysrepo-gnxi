@@ -41,7 +41,7 @@ Get::BuildGetUpdate(RepeatedPtrField<Update>* updateList,
 
     for (auto n : sr_trees->findXPath(fullpath.c_str())) {
       auto update = updateList->Add();
-      xpath_to_gnmi(n.path(), *update->mutable_path());
+      node_get_gnmi_path(n, *update->mutable_path());
       auto status = encodef->encode(encoding, n, update->mutable_val());
       if (!status.ok()) {
         updateList->Clear();

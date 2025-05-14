@@ -24,6 +24,14 @@
 #include "proto/gnmi.grpc.pb.h"
 #include "utils/log.h"
 
+#ifdef USE_CATCH_ALL
+#include <catch2/catch_all.hpp>
+#include <catch2/matchers/catch_matchers_all.hpp>
+#define Contains ContainsSubstring
+#else
+#include <catch2/catch.hpp>
+#endif
+
 using namespace grpc;
 using namespace gnmi;
 

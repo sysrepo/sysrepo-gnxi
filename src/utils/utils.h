@@ -21,8 +21,7 @@
 #include <chrono>
 #include <string>
 #include <stdexcept>
-#include <cassert>
-
+#include <libyang-cpp/DataNode.hpp>
 #include <proto/gnmi.grpc.pb.h>
 
 using std::chrono::system_clock;
@@ -88,60 +87,7 @@ inline std::string gnmi_to_xpath(const gnmi::Path& path)
 
 // Parse XPath-like string in gnmi::Path
 // Assumes that the path is well-formed (i.e. hasn't come from the client)
-inline void
-xpath_to_gnmi(std::string xpath, gnmi::Path &path)
-{
-  if (!xpath.compare("/"))
-    return;
-
-  path.set_origin("rfc7951");
-
-  auto start = 0u;
-  auto end = xpath.find_first_of('/', start);
-  assert(end != std::string::npos);
-  // Skip initial / - we don't want an empty path elem inserted for it
-  start = end + 1;
-  end = xpath.find_first_of('/', start);
-  for (;
-      true;
-      start = end + 1, end = xpath.find_first_of('/', start)) {
-    auto elem = path.add_elem();
-    auto key_start = xpath.find_first_of('[', start);
-    auto key_close = std::string::npos;
-
-    // Parse list key(s) if present
-    if (key_start != std::string::npos && key_start < end) {
-      size_t value_end = 0;
-      elem->mutable_name()->assign(xpath.substr(start, key_start - start));
-      for (; key_start < end; key_start = value_end + 2) {
-        if (xpath[key_start] != '[')
-          break;
-
-        //if 'end' fell on a slash '/' inside a key, move it on to next
-        key_close = xpath.find_first_of(']', key_start);
-        if (end < key_close)
-            end = xpath.find_first_of('/', key_close);
-
-        auto key_end = xpath.find_first_of('=', key_start);
-        // May be single or double quote character
-        auto quote = xpath[key_end + 1];
-        value_end = xpath.find_first_of(quote, key_end + 2);
-        // +1 to skip over leading '['
-        auto key = xpath.substr(key_start + 1, key_end - key_start - 1);
-        // +2 to start to skip over = and '
-        auto value = xpath.substr(key_end + 2, value_end - key_end - 2);
-        (*elem->mutable_key())[key] = value;
-      }
-      // skip over the key & value
-      start = value_end;
-      end = xpath.find_first_of('/', start);
-    } else
-      elem->mutable_name()->assign(xpath.substr(start, end - start));
-
-    if (end == std::string::npos)
-      break;
-  }
-}
+void node_get_gnmi_path(libyang::DataNode node, gnmi::Path &gnmi_path);
 
 // Compare two gNMI paths, ignoring their targets
 inline bool gnmi_path_equals(const gnmi::Path& path1, const gnmi::Path& path2)

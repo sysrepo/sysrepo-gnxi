@@ -18,7 +18,6 @@
 #include <memory>
 #include <thread>
 #include <chrono>
-#include <catch2/catch.hpp>
 
 #include <grpcpp/grpcpp.h>
 #include <sysrepo-cpp/Connection.hpp>
@@ -1455,6 +1454,107 @@ TEST_CASE("Subscribe (stream: mix of sample and on-change)", "[subs]") {
 
   auto status = rw->Finish();
   CHECK(status.error_code() == StatusCode::CANCELLED);
+}
+
+TEST_CASE("Subscribe (on-change, with oper leaf-list update)", "[subs]") {
+  ClientContext ctx;
+  SubscribeRequest request;
+  SubscribeRequest poll_request;
+  SubscribeResponse response;
+
+  auto list = request.mutable_subscribe();
+  auto sub = list->add_subscription();
+
+  // Make sure the item doesn't already exist, or no notifications
+  // will be generated and the test will hang
+  CHECK_THROWS_WITH(sr_sess->getOneNode("/gnmi-server-test:test-state/things[name='D']/name"), Contains("SR_ERR_NOT_FOUND"));
+
+  list->set_mode(gnmi::SubscriptionList_Mode::SubscriptionList_Mode_STREAM);
+  list->set_encoding(gnmi::Encoding::JSON_IETF);
+  xpath_to_path("/gnmi-server-test:test-state", sub->mutable_path());
+  sub->set_mode(gnmi::SubscriptionMode::ON_CHANGE);
+
+  auto rw = client->Subscribe(&ctx);
+  auto success = rw->Write(request);
+  CHECK(success == true);
+
+  // Initial update
+  success = rw->Read(&response);
+  CHECK(success == true);
+  CHECK(!response.has_error());
+  CHECK(response.extension_size() == 0);
+  CHECK(response.update().delete__size() == 0);
+  CHECK(response.update().timestamp() > 0);
+  CHECK(!response.update().has_prefix());
+  CHECK_THAT(response.update().alias(), Equals(""));
+  REQUIRE(response.update().update_size() == 1);
+  CHECK(response.update().update().Get(0).val().value_case() == gnmi::TypedValue::ValueCase::kJsonIetfVal);
+  auto json = response.update().update().Get(0).val().json_ietf_val();
+  CHECK_THAT(json, Equals("{\"things\":[{\"name\":\"A\",\"counter\":\"1\"},{\"name\":\"B\",\"counter\":\"2\"}],\"cargo\":{}}"));
+  auto path = path_to_xpath(response.update().update().Get(0).path());
+  CHECK_THAT(path, Equals("/gnmi-server-test:test-state"));
+  CHECK(!response.update().atomic());
+
+  success = rw->Read(&response);
+  CHECK(success == true);
+  CHECK(!response.has_error());
+  CHECK(response.extension_size() == 0);
+  CHECK(!response.has_update());
+  CHECK(response.sync_response());
+
+  sr_sess->switchDatastore(sysrepo::Datastore::Operational);
+  sr_sess->setItem("/gnmi-server-test:test-state/things[name='D']", std::nullopt);
+  sr_sess->setItem("/gnmi-server-test:test-state/things[name='D']/ll", "A");
+  sr_sess->applyChanges();
+
+  success = rw->Read(&response);
+  CHECK(success == true);
+  CHECK(!response.has_error());
+  CHECK(response.extension_size() == 0);
+  CHECK(response.update().delete__size() == 0);
+  CHECK(response.update().timestamp() > 0);
+  CHECK(!response.update().has_prefix());
+  CHECK_THAT(response.update().alias(), Equals(""));
+  REQUIRE(response.update().update_size() == 1);
+  CHECK(response.update().update().Get(0).val().value_case() == gnmi::TypedValue::ValueCase::kJsonIetfVal);
+  json = response.update().update().Get(0).val().json_ietf_val();
+  CHECK_THAT(json, Equals("{\"name\":\"D\",\"ll\":[\"A\"]}"));
+  path = path_to_xpath(response.update().update().Get(0).path());
+  CHECK_THAT(path, Equals("/gnmi-server-test:test-state/things[name='D']"));
+  CHECK(!response.update().atomic());
+
+  sr_sess->setItem("/gnmi-server-test:test-state/things[name='D']/ll", "B");
+  sr_sess->applyChanges();
+
+  success = rw->Read(&response);
+  CHECK(success == true);
+  CHECK(!response.has_error());
+  CHECK(response.extension_size() == 0);
+  CHECK(response.update().delete__size() == 0);
+  CHECK(response.update().timestamp() > 0);
+  CHECK(!response.update().has_prefix());
+  CHECK_THAT(response.update().alias(), Equals(""));
+  REQUIRE(response.update().update_size() == 1);
+  CHECK(response.update().update().Get(0).val().value_case() == gnmi::TypedValue::ValueCase::kJsonIetfVal);
+  json = response.update().update().Get(0).val().json_ietf_val();
+  // FIXME: this is not correct, but the server doesn't send the right value currently
+  CHECK_THAT(json, Equals("[]"));
+  path = path_to_xpath(response.update().update().Get(0).path());
+  CHECK_THAT(path, Equals("/gnmi-server-test:test-state/things[name='D']/ll"));
+  CHECK(!response.update().atomic());
+
+  ctx.TryCancel();
+
+  success = rw->Read(&response);
+  CHECK(success == false);
+
+  auto status = rw->Finish();
+  CHECK(status.error_code() == StatusCode::CANCELLED);
+  CHECK_THAT(status.error_message(), Equals("CANCELLED"));
+
+  // Clean up
+  sr_sess->deleteItem("/gnmi-server-test:test-state/things[name='D']");
+  sr_sess->applyChanges();
 }
 
 static void

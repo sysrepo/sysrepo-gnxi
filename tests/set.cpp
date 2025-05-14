@@ -16,7 +16,6 @@
 
 #include <iostream>
 #include <memory>
-#include <catch2/catch.hpp>
 
 #include <grpcpp/grpcpp.h>
 
