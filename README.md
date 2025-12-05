@@ -10,8 +10,8 @@ Supported RPCs:
 * [X] Set
 * [X] Get
 * [X] Subscribe
-* [X] Rpc
-* [X] Confirm
+* [X] Rpc (defined in proto/gnmi.proto)
+* [X] Confirm (defined in proto/gnmi.proto)
 
 Supported encoding:
 
@@ -32,16 +32,16 @@ Supported authentication/encryption methods:
 
 # Dependencies
 
-```
-sysrepo-gnxi
-+-- protobuf (>=3.0) #because of gnmi
-+-- jsoncpp #because of get JSON
-+-- grpc (cpp) (>=1.18.0) #because of TLS bug to verify client cert
-+-- libyang-cpp
-+-- sysrepo-cpp
-|   +-- libyang
-|   +-- sysrepo
-```
+- C++20 compiler
+- cmake >= 3.18.1
+- protobuf >= v31.1
+- grpc (cpp) (>=1.18.0) #because of TLS bug to verify client cert
+- libyang-cpp (master branch)
+- sysrepo-cpp (master branch)
+  - libyang (devel branch)
+  - sysrepo (devel branch)
+
+## Optional dependencies
 
 You can either install dependencies from sources or from the packages.
 

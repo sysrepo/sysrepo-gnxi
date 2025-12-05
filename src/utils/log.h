@@ -15,15 +15,12 @@
  * limitations under the License.
  */
 
-#ifndef _LOG_H
-#define _LOG_H
+#pragma once
 
 #include <boost/log/core.hpp>
-#include <boost/log/trivial.hpp>
 #include <boost/log/expressions.hpp>
+#include <boost/log/trivial.hpp>
 #include <syslog.h>
-
-namespace logging = boost::log;
 
 /*
  * Pick your severity
@@ -33,8 +30,9 @@ namespace logging = boost::log;
  * BOOST_LOG_TRIVIAL(warning) << "A warning severity message";
  * BOOST_LOG_TRIVIAL(error) << "An error severity message";
  * BOOST_LOG_TRIVIAL(fatal) << "A fatal severity message";
-*/
-class Log {
+ */
+class Log
+{
   public:
     /*
      * lvl 0 : fatal
@@ -59,8 +57,6 @@ void get_log_env(void);
  * Returns the data as a char* if displaying of data in logs is enabled
  * else it "obfuscates" the data
  */
-const char* obfs_data(std::string& data);
+const char *obfs_data(std::string &data);
 
 void log_to_file(const std::string data, std::string metadata, const uint64_t log_id);
-
-#endif // _LOG_H

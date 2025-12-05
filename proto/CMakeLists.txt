@@ -9,7 +9,7 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR})
 # gRPC 1.12.0 will compile but to prevent a security bug, use 1.18.0
 # We leverage grpc pkg-config files in /usr/local/lib/pkgconfig
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(grpc++ REQUIRED grpc++>=1.18.0)
+#find_package(grpc-cpp REQUIRED)
 
 # GENERATION OF SOURCE FILES
 ############################

@@ -26,6 +26,11 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/CmakeModules")
 find_package(PkgConfig) #official cmake module
 find_package(Boost REQUIRED log system chrono) #just boost log, system and chrono libraries
 
+pkg_check_modules(GTEST REQUIRED gtest)
+find_package(absl REQUIRED)
+find_package(Protobuf REQUIRED)
+find_package(gRPC CONFIG REQUIRED)
+
 pkg_check_modules(SYSREPOC REQUIRED sysrepo>=2.2.14 IMPORTED_TARGET)
 
 pkg_check_modules(LIBYANGC REQUIRED libyang)
@@ -57,19 +62,32 @@ add_subdirectory(proto)
 # Generate a compile_commands.json with compile options
 set(CMAKE_EXPORT_COMPILE_COMMANDS 1)
 
-set(GNXI_SRC src/security/authentication.cpp
-             src/utils/log.cpp
-             src/utils/sysrepo.cpp
-             src/gnmi/gnmi.cpp
-             src/gnmi/gnmi_server.cpp
+set(GNXI_SRC src/gnmi/encode/encode.cpp
+             src/gnmi/encode/json_ietf.cpp 
              src/gnmi/capabilities.cpp
+             src/gnmi/confirm.cpp
              src/gnmi/get.cpp
+             src/gnmi/gnmi_server.cpp
+             src/gnmi/gnmi.cpp
              src/gnmi/rpc.cpp
              src/gnmi/set.cpp
              src/gnmi/subscribe.cpp
-             src/gnmi/confirm.cpp
-             src/gnmi/encode/encode.cpp
-             src/gnmi/encode/json_ietf.cpp
+             src/security/authentication.cpp
+             src/utils/log.cpp
+             src/utils/sysrepo.cpp
+)
+
+set(GNXI_HEADERS src/gnmi/encode/encode.h
+                 src/gnmi/confirm.h
+                 src/gnmi/get.h
+                 src/gnmi/gnmi.h
+                 src/gnmi/rpc.h
+                 src/gnmi/set.h
+                 src/gnmi/subscribe.h
+                 src/security/authentication.h
+                 src/utils/log.h
+                 src/utils/sysrepo.h
+                 src/utils/utils.h
 )
 
 add_executable(gnxi_server ${GNXI_SRC} src/main.cpp)
@@ -107,20 +125,22 @@ target_link_libraries(gnxi_server gnmi
                       ${SYSREPOC_LIBRARIES}
                       ${LIBYANG_LIBRARIES}
                       ${LIBYANGC_LIBRARIES}
+                      gRPC::grpc++
+                      ${Protobuf_LIBRARIES}
 )
 
-# TEST
-######
+# TESTS
+#######
 
 enable_testing()
 
-set(GNXI_TEST_SRC tests/main.cpp
-                  tests/capabilities.cpp
+set(GNXI_TEST_SRC tests/capabilities.cpp
                   tests/get.cpp
+                  tests/main.cpp
                   tests/rpc.cpp
                   tests/set.cpp
                   tests/subscribe.cpp
-              )
+)
 
 add_executable(gnxi_server_test ${GNXI_TEST_SRC} ${GNXI_SRC})
 configure_file(scripts/gnxi-server-logrotate gnxi-server-logrotate COPYONLY)
@@ -162,6 +182,8 @@ target_link_libraries(gnxi_server_test gnmi
                       ${LIBYANGC_LIBRARIES}
                       ${SYSTEMD_LIBRARIES}
                       gcov
+                      gRPC::grpc++
+                      ${Protobuf_LIBRARIES}
 )
 
 # Remove test files and auto-generated files from coverage report
@@ -176,3 +198,12 @@ install(TARGETS gnxi_server
         RUNTIME DESTINATION sbin
         DESTINATION ${CMAKE_INSTALL_SBINDIR}
 )
+
+# FORMAT
+########
+
+add_custom_target(format
+    COMMAND clang-format -i ${GNXI_HEADERS} ${GNXI_SRC} ${GNXI_TEST_SRC}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Formatting header and source files."
+    USES_TERMINAL)
