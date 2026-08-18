@@ -50,13 +50,13 @@ RUN make -j4
 RUN make install
 
 # third-party dependencies
-RUN pacman -S --noconfirm grpc protobuf
+RUN pacman -S --noconfirm grpc protobuf openssl
 
 # install sysrepo-gnxi
 COPY . /root/sysrepo-gnxi
 WORKDIR /root/sysrepo-gnxi
 RUN mkdir build
 WORKDIR /root/sysrepo-gnxi/build
-RUN cmake -DENABLE_TESTS=ON ..
+RUN cmake -DENABLE_TESTS=ON -DENABLE_GNXI=ON ..
 RUN make -j4
 RUN ctest --output-on-failure

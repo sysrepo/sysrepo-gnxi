@@ -1,6 +1,12 @@
-/*
+/**
+ * @file set.h
+ * @author Ondrej Kusnirik (kusnirik@cesnet.cz)
+ * @brief Set RPC header
+ *
+ * @copyright
  * Copyright 2020 Yohan Pipereau
  * Copyright 2025 Graphiant Inc.
+ * Copyright (c) 2026 CESNET, z.s.p.o.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +30,7 @@
 
 #include "commit.h"
 #include "encode/encode.h"
+#include "security/auth.h"
 #include "utils/sysrepo.h"
 
 namespace impl
@@ -33,15 +40,16 @@ class Set
 {
   public:
     Set(sysrepo::Session startup_sess, sysrepo::Session running_sess,
-        sysrepo::Session candidate_sess, std::shared_ptr<Commit> commit_state)
+        sysrepo::Session candidate_sess, std::shared_ptr<Commit> commit_state, const Auth &auth)
         : sr_sess_startup(startup_sess), sr_sess(running_sess), sr_sess_candidate(candidate_sess),
-          commit_state(commit_state)
+          commit_state(commit_state), auth_(auth)
     {
         encodef = std::make_shared<Encode>(sr_sess);
     }
     ~Set() {}
 
-    grpc::Status run(const gnmi::SetRequest *request, gnmi::SetResponse *response);
+    grpc::Status run(grpc::ServerContext *context, const gnmi::SetRequest *request,
+                     gnmi::SetResponse *response);
 
   private:
     grpc::Status handleUpdate(gnmi::Update in, gnmi::UpdateResult *out, std::string prefix_str,
@@ -53,6 +61,7 @@ class Set
     sysrepo::Session sr_sess_candidate;   // sysrepo candidate datastore session
     std::shared_ptr<Encode> encodef;      // support for json ietf encoding
     std::shared_ptr<Commit> commit_state; // commit confirm state
+    const Auth &auth_;                    // authentication/authorization data
     std::optional<libyang::DataNode> deleteTree, purgeTree, replaceTree, updateTree;
     UpdateTransaction xact;
 };

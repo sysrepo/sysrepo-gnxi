@@ -25,7 +25,7 @@
 #include <proto/gnxi.grpc.pb.h>
 #include <sysrepo-cpp/Connection.hpp>
 
-#include "gnmi/encode/encode.h"
+#include "encode/encode.h"
 
 namespace impl
 {

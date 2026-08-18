@@ -51,13 +51,13 @@ RUN make -j4
 RUN make install
 
 # third-party dependencies
-RUN dnf install -y grpc-devel protobuf-compiler protobuf-devel || (( $?==0 | $?==1 ))
+RUN dnf install -y grpc-devel protobuf-compiler protobuf-devel openssl-devel || (( $?==0 | $?==1 ))
 
 # install sysrepo-gnxi
 COPY . /root/sysrepo-gnxi
 WORKDIR /root/sysrepo-gnxi
 RUN mkdir build
 WORKDIR /root/sysrepo-gnxi/build
-RUN cmake -DENABLE_TESTS=ON ..
+RUN cmake -DENABLE_TESTS=ON -DENABLE_GNXI=ON ..
 RUN make -j4
 RUN ctest --output-on-failure

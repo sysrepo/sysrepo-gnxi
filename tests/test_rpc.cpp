@@ -1,5 +1,5 @@
 /**
- * @file rpc.cpp
+ * @file test_rpc.cpp
  * @author Ondrej Kusnirik (kusnirik@cesnet.cz)
  * @brief Rpc RPC tests
  *

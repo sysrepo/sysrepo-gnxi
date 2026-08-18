@@ -1,0 +1,3 @@
+#pragma once
+
+#define GNXI_SCHEMA_DIR "@CMAKE_SOURCE_DIR@/src/files"
