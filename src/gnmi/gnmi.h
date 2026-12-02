@@ -1,5 +1,12 @@
-/*
+/**
+ * @file gnmi.h
+ * @author Ondrej Kusnirik (kusnirik@cesnet.cz)
+ * @brief gNMI service header
+ *
+ * @copyright
  * Copyright 2020 Yohan Pipereau
+ * Copyright 2025 Graphiant Inc.
+ * Copyright (c) 2026 CESNET, z.s.p.o.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,56 +21,88 @@
  * limitations under the License.
  */
 
-#ifndef _GNMI_SERVER_H
-#define _GNMI_SERVER_H
+#pragma once
+
+#include <grpcpp/grpcpp.h>
 
 #include <proto/gnmi.grpc.pb.h>
-
-#include <sysrepo-cpp/Sysrepo.hpp>
 #include <sysrepo-cpp/Connection.hpp>
-#include <sysrepo-cpp/Session.hpp>
 
-#include "encode/encode.h"
+#include "commit.h"
+#include "security/auth.h"
 
-using namespace grpc;
-using namespace gnmi;
-
-using sysrepo::Session;
-using sysrepo::Connection;
-using google::protobuf::RepeatedPtrField;
-using std::make_shared;
-
-class GNMIService final : public gNMI::Service
+/**
+ * @brief The gNMI service: entry points for the Capabilities, Get, Set
+ * and Subscribe RPCs. Should always run as a singleton.
+ *
+ */
+class GNMIService final : public gnmi::gNMI::Service
 {
   public:
-    GNMIService(string app) {
-      try {
-        sr_con = make_shared<Connection>(app.c_str(), SR_CONN_DAEMON_REQUIRED);
-        sr_sess = make_shared<Session>(sr_con);
-        encodef = make_shared<Encode>(sr_sess);
-      } catch (sysrepo::sysrepo_exception &exc) {
-        std::cerr << "Connection to sysrepo failed " << exc.what() << std::endl;
-        exit(1);
-      }
+    /**
+     * @brief Construct the service on a sysrepo connection.
+     *
+     * @param[in] conn Sysrepo connection.
+     * @param[in] auth Authentication/authorization data, shared with all
+     * the RPC handlers.
+     */
+    GNMIService(sysrepo::Connection conn, std::shared_ptr<Auth> auth)
+        : sr_con_(conn), auth_(std::move(auth))
+    {
+        commit_state_ = std::make_shared<impl::Commit>(conn.sessionStart());
     }
-    ~GNMIService() {std::cout << "Quitting GNMI Server" << std::endl; }
 
-    Status Capabilities(ServerContext* context,
-        const CapabilityRequest* request, CapabilityResponse* response);
+    /**
+     * @brief Report the server capabilities (supported models/encodings).
+     *
+     * @param[in] context gRPC server context.
+     * @param[in] request Incoming capability request.
+     * @param[out] response Outgoing capability response.
+     * @return gRPC status.
+     */
+    grpc::Status Capabilities(grpc::ServerContext *context, const gnmi::CapabilityRequest *request,
+        gnmi::CapabilityResponse *response);
 
-    Status Get(ServerContext* context,
-        const GetRequest* request, GetResponse* response);
+    /**
+     * @brief Retrieve a snapshot of the data tree.
+     *
+     * @param[in] context gRPC server context.
+     * @param[in] request Incoming get request.
+     * @param[out] response Outgoing get response.
+     * @return gRPC status.
+     */
+    grpc::Status Get(
+        grpc::ServerContext *context, const gnmi::GetRequest *request, gnmi::GetResponse *response);
 
-    Status Set(ServerContext* context,
-        const SetRequest* request, SetResponse* response);
+    /**
+     * @brief Modify the data tree.
+     *
+     * @param[in] context gRPC server context.
+     * @param[in] request Incoming set request.
+     * @param[out] response Outgoing set response.
+     * @return gRPC status.
+     */
+    grpc::Status Set(
+        grpc::ServerContext *context, const gnmi::SetRequest *request, gnmi::SetResponse *response);
 
-    Status Subscribe(ServerContext* context,
-        ServerReaderWriter<SubscribeResponse, SubscribeRequest>* stream);
+    /**
+     * @brief Handle a (streaming) subscription.
+     *
+     * @param[in] context gRPC server context.
+     * @param[in,out] stream Bidirectional stream of subscribe requests and responses.
+     * @return gRPC status.
+     */
+    grpc::Status Subscribe(grpc::ServerContext *context,
+        grpc::ServerReaderWriter<gnmi::SubscribeResponse, gnmi::SubscribeRequest> *stream);
+
+    /**
+     * @brief Cancel all in-flight RPCs and reject any new RPCs (shutdown).
+     *
+     */
+    static void try_cancel_all(void);
 
   private:
-    sysrepo::S_Connection sr_con; //sysrepo connection
-    sysrepo::S_Session sr_sess; //sysrepo session
-    shared_ptr<Encode> encodef; //support for json ietf encoding
+    sysrepo::Connection sr_con_; // sysrepo connection
+    std::shared_ptr<Auth> auth_; // authentication/authorization data
+    std::shared_ptr<impl::Commit> commit_state_;
 };
-
-#endif //_GNMI_SERVER_H

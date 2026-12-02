@@ -1,5 +1,12 @@
-/*
+/**
+ * @file capabilities.cpp
+ * @author Ondrej Kusnirik (kusnirik@cesnet.cz)
+ * @brief Capabilities RPC implementation
+ *
+ * @copyright
  * Copyright 2020 Yohan Pipereau
+ * Copyright 2025 Graphiant Inc.
+ * Copyright (c) 2026 CESNET, z.s.p.o.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,52 +21,71 @@
  * limitations under the License.
  */
 
+#include <proto/gnmi.grpc.pb.h>
+
 #include "gnmi.h"
-#include <utils/log.h>
+#include "utils/log.h"
+#include "utils/utils.h"
 
-using namespace gnmi;
-using namespace std;
-using sysrepo::Yang_Schemas;
-using google::protobuf::FileOptions;
-
-Status GNMIService::Capabilities(ServerContext *context,
-                                 const CapabilityRequest* request,
-                                 CapabilityResponse* response)
+grpc::Status GNMIService::Capabilities(grpc::ServerContext *context,
+    const gnmi::CapabilityRequest *request, gnmi::CapabilityResponse *response)
 {
-  (void)context;
-  shared_ptr<Yang_Schemas> schemas;
-  string gnmi_version;
-  FileOptions fopts;
+    std::string gnmi_version;
 
-  if (request->extension_size() > 0) {
-    BOOST_LOG_TRIVIAL(error) << "Extensions not implemented";
-    return Status(StatusCode::UNIMPLEMENTED, "Extensions not implemented");
-  }
-
-  try {
-    schemas = sr_sess->list_schemas();
-
-    for (unsigned int i = 0; i < schemas->schema_cnt(); i++) {
-      auto model = response->add_supported_models();
-      model->set_name(schemas->schema(i)->module_name());
-      model->set_version(schemas->schema(i)->revision()->revision());
+    if (rpc_shutting_down.load())
+    {
+        return grpc::Status(grpc::StatusCode::UNAVAILABLE, "Server is shutting down");
     }
 
-    gnmi_version = response->GetDescriptor()->file()->options()
-                            .GetExtension(gnmi::gnmi_service);
-    response->set_gnmi_version(gnmi_version);
+    slog::RequestScope req_scope(
+        "Capabilities: " + rpc_user_desc(context, auth_->username(context)));
+    SLOG_INFO("Capabilities RPC");
 
-    //Encoding used in TypedValue for responses
-    //response->add_supported_encodings(gnmi::Encoding::JSON);
-    //response->add_supported_encodings(gnmi::Encoding::BYTES);
-    //response->add_supported_encodings(gnmi::Encoding::PROTO);
-    //response->add_supported_encodings(gnmi::Encoding::ASCII);
-    response->add_supported_encodings(gnmi::Encoding::JSON_IETF);
+    if (request->extension_size() > 0)
+    {
+        SLOG_WARN("Capabilities RPC failed: extensions not implemented");
+        return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "Extensions not implemented");
+    }
 
-  } catch (const exception &exc) {
-    BOOST_LOG_TRIVIAL(error) << exc.what();
-    return Status(StatusCode::INTERNAL, "Fail getting schemas");
-  }
+    const auto status = rpc_catch_exceptions("Capabilities",
+        [&]() -> grpc::Status
+        {
+            auto sess = sr_con_.sessionStart();
 
-  return Status::OK;
+            for (auto module : sess.getContext().modules())
+            {
+                if (module.implemented())
+                {
+                    auto model = response->add_supported_models();
+                    model->set_name(module.name());
+                    model->set_organization(module.org().value_or(""));
+                    model->set_version(module.revision().value_or(""));
+                }
+            }
+
+            gnmi_version =
+                response->GetDescriptor()->file()->options().GetExtension(gnmi::gnmi_service);
+            response->set_gnmi_version(gnmi_version);
+
+            // encoding used in TypedValue for responses
+            // response->add_supported_encodings(gnmi::Encoding::JSON);
+            // response->add_supported_encodings(gnmi::Encoding::BYTES);
+            // response->add_supported_encodings(gnmi::Encoding::PROTO);
+            // response->add_supported_encodings(gnmi::Encoding::ASCII);
+            response->add_supported_encodings(gnmi::Encoding::JSON_IETF);
+
+            return grpc::Status::OK;
+        });
+
+    if (!status.ok())
+    {
+        SLOG_WARN("Capabilities RPC failed: code ", static_cast<int>(status.error_code()), ": ",
+            status.error_message());
+    }
+    else
+    {
+        SLOG_INFO(
+            "Capabilities RPC succeeded, ", response->supported_models_size(), " supported models");
+    }
+    return status;
 }

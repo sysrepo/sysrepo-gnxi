@@ -1,263 +1,157 @@
 # sysrepo-gnxi
 
-# Description
+A C++ server based on [gNMI specification](https://github.com/openconfig/reference/blob/master/rpc/gnmi/gnmi-specification.md) to communicate with [sysrepo](https://github.com/sysrepo/sysrepo) datastore via gRPC protocol.
 
-A C++ server based on [gNMI specification](https://github.com/openconfig/reference/blob/master/rpc/gnmi/gnmi-specification.md) to communicate with [sysrepo](http://www.sysrepo.org/) datastore.
-
-Supported RPCs:
+**Supported gNMI RPCs:**
 
 * [x] Capabilities
 * [X] Set
 * [X] Get
 * [X] Subscribe
 
-Supported encoding:
+**Supported YANG_RPC RPCs (defined in proto/yang_rpc.proto):**
 
-* [ ] No encoding/gNMI native encoding (use `PROTO`)
-* [X] JSON IETF encoding  (use `JSON_IETF`)
-* [X] JSON encoding (if you ask for `JSON` you will have `JSON_IETF`)
-* [ ] ~~Protobuf encoding~~
-* [ ] ~~Binary encoding~~
-* [ ] ~~ASCII encoding~~
+* [X] Rpc
 
-Supported authentication/encryption methods:
+**Supported gNMI extensions:**
 
-* [x] no encryption, no username/password (DEBUGGING ONLY)
-* [ ] ~~no encryption, username/password~~
-* [ ] ~~TLS/SSL encryption only~~ : server key pair only
-* [x] TLS/SSL encryption + Username/password authentication: server key pair only
-* [x] TLS/SSL encryption & authentication: server and client key pairs (RECOMMENDED)
+* [ ] Master Arbitration Extension
+* [ ] History Extension
+* [X] Commit Confirmed Extension
+* [ ] Depth Extension
+* [ ] Config Subscription Extension
 
-# Dependencies
+**Supported encoding:**
+
+* [ ] JSON encoding
+* [ ] Bytes encoding
+* [ ] Proto encoding
+* [ ] ASCII encoding
+* [X] JSON IETF encoding
+
+JSON encoding is not supported due to the nature of the data. Libyang and sysrepo libraries expect to deal with structured tree data as specified in RFC 7951.
+
+**Supported encryption & authentication/authorization**
+
+The server supports two connection modes: **insecure connection** and **mTLS connection with username/password authentication**.
+Insecure mode does not provide any encryption of the server/client communication and no authentication/authorization of any sorts, therefore it should only be used in fully secure environments.
+Secure mode follows the gNMI specification and requires both the server and client to authenticate via certificate. On top of that the spec requires that the client authenticates using a username and password. The server checks them against the users stored in `sysrepo-gnxi-users` module data in sysrepo. Authorization is then enforced by sysrepo itself using standard NACM (`ietf-netconf-acm`, RFC 8341), the authenticated username is attached to every RPC's sysrepo session and sysrepo checks the configured NACM rule-lists on each operation. **Warning: NACM recovery user ('root' by default) provides unrestricted access to all modules and actions. Keep "enable_external_users": false in the server configuration in case you do NOT want to have your host OS users and their permissions in the live server configuration.**
+
+| RPC          | NACM access needed (per affected module)                                    |
+|--------------|-----------------------------------------------------------------------------|
+| Capabilities | -                                                                           |
+| Get          | read (unreadable data is silently filtered out of the response)             |
+| Set          | create/update/delete per edit (denied edits fail with `PERMISSION_DENIED`)  |
+| Subscribe    | read (initial/polled data and streamed changes are filtered per recipient)  |
+| Rpc          | exec on the invoked RPC/action (denied exec fails with `PERMISSION_DENIED`) |
+
+## Dependencies
+
+- C++20 compiler
+- cmake >= 3.12
+- protobuf >= 3.12.4
+- grpc (cpp) >= 1.30.2
+- OpenSSL >= 3
+- crypt(3)
+- libyang >= 6.2.8
+- libyang-cpp >= 11
+- sysrepo >= 5.2.17
+- sysrepo-cpp >= 10
+
+Please note that certain dependencies (namely grpc and protobuf) in most package repositories are usually divided into multiple packages (see `docker/` folder for the list of packages needed on specific distributions).
+
+## Build & Install
+
+During install all necessary YANG modules are installed to sysrepo and if sysrepo does not contain any sysrepo-gnxi server configuration, the minimal configuration is stored and used. The minimal configuration can be found in `example_config/minimal-configuration.json` and the setup script executed during install in `scripts/setup.sh`.
 
 ```
-sysrepo-gnxi
-+-- protobuf (>=3.0) #because of gnmi
-+-- jsoncpp #because of get JSON
-+-- grpc (cpp) (>=1.18.0) #because of TLS bug to verify client cert
-+-- libyang-cpp (>=1.0-r3) #because of feature_enable
-+-- sysrepo-cpp (>=0.7.7)
-|   +-- libyang
-|   +-- ...
-```
-
-You can either install dependencies from sources or from the packages.
-
-Install dependencies from source:
-
-1. If `libyang (>=1.0-r3)` is packaged on your distrib use it, else run `scripts/install-libyang.sh` to install the required version of libyang. _you can use an older version and apply commit bf1aa13ba2dfb7b5938ed2345a67de316fc34917 to it_
-2. You can run `scripts/install-sysrepo.sh` to install sysrepo. Check [here](https://github.com/sysrepo/sysrepo/blob/master/INSTALL.md) for installation instructions of sysrepo.
-
-By default, grpc and protobuf are linked statically. But you can build it to have them linked dynamically.
-
-# Install
-
-## Install from package:
-
-Install deb and rpm from https://github.com/YohanPipereau/sysrepo-gnxi/releases
-
-## Install from source:
-
-```
-mkdir -p build
-cd build
-cmake -D DYNAMIC_LINK_GRPC=OFF .. # GRPC can be linked dynamically if other applications are using it
+mkdir -p build && cd build
+cmake -DCMAKE_BUILD_TYPE=Release ..
 make
 make install
 ```
 
-# Build packages
+The default build type is Debug; use `-DCMAKE_BUILD_TYPE=Release` for production builds. CMake options:
 
-Packages are built with Cpack module for cmake:
+- `ENABLE_TESTS` — build the test-suite (OFF by default)
+- `ENABLE_COVERAGE` — build a code coverage report from tests (OFF by default)
+- `SYSREPO_SETUP` — install the required YANG modules into sysrepo during `make install` (ON by default)
 
-## Build DEB package:
+## Docker build
 
-```
-mkdir -p build
-cd build
-cmake -D CPACK_GENERATOR="DEB" ..
-make package
-```
-
-## Build RPM package:
+We currently support Ubuntu 22.04, 24.04 and 26.04, Fedora 43 and 44, OpenSUSE Tumbleweed and Leap 16, ArchLinux. See `docker/` folder.
 
 ```
-mkdir -p build
-cd build
-cmake -D CPACK_GENERATOR="RPM" ..
-make package
+sudo docker build --no-cache -t ubuntu26 -f ./docker/ubuntu26.Dockerfile .
+sudo docker run -it ubuntu26
 ```
 
-# Generate PKI (Recommanded)
+## Get started
 
-On CA machine:
+Client application is not part of the project. You can use OpenConfig's [gnmic](https://gnmic.openconfig.net/install/).
 
+- **INSECURE mode (no TLS connection & no username/password authentication/authorization):**
 ```
-#Generate a self-signed certificate for CA if you don’t have one
-openssl  req -x509 -days  365 -nodes  -newkey  rsa:2048 -keyout  ca.key -out ca.crt
-```
-
-On gNXI server:
-
-```
-#Generate a private key & certificate request for server
-#CN (Common Name) or FQDN is mandatory and must be server domain name
-openssl  req -new -days  365 -nodes  -newkey  rsa:2048 -keyout  server.key -out  server.certreq.csr
-cat server.certreq.csr | grep "CERTIFICATE REQUEST" #check it is a cert request
+sysrepo-gnxi -f
+gnmic capabilities --insecure -a 127.0.0.1 --port 50051
 ```
 
-On CA machine:
-
+- **mTLS connection & username/password authentication/authorization:**
 ```
-#CA sign server certificate request:
-openssl  x509 -req -days  360 -in server.certreq.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -sha256
-```
-
-On client machine:
-
-```
-#Generate client key, certificate request, make CA sign it
-#FQDN/CN is used for MUTUAL TLS authentication. So CN will be the identiy used for access control
-openssl  req -new -days  365 -nodes  -newkey  rsa:2048 -keyout  client.key -out  client.certreq.csr
+sysrepo-gnxi
+gnmic capabilities --tls-key example_config/client.key --tls-cert example_config/client.crt --tls-ca example_config/ca.crt -u admin -p admin -a 127.0.0.1 --port 50051
 ```
 
-On CA machine:
+To run the server in secure mode, you have to edit the server configuration using e.g. `sysrepocfg --edit=/path/to/configuration.json`. Example working configuration can be found in `example_config/configuration.json`. The configuration contains server key, server certificate, CA certificate (all of which can be found in `example_config/`), user `admin` with password `admin`, a NACM rule-list granting full access and listening endpoint on 127.0.0.1:50051.
+
+## Users utility
+
+To populate the user database stored in sysrepo you can use the `sysrepo-gnxi-users` utility. It manages accounts only, authorization is configured through NACM rule-lists in `ietf-netconf-acm`.
 
 ```
-#CA sign client certificate request:
-openssl x509 -req -days 360 -in client.certreq.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out client.crt -sha256
+# create a user
+sysrepo-gnxi-users add --name alice --password secret
+
+# change the password later
+sysrepo-gnxi-users edit --name alice --password newsecret
+
+# review stored users (also shows the NACM groups each user belongs to)
+sysrepo-gnxi-users show
+sysrepo-gnxi-users show --name alice
+
+# remove the user (optionally also stripping its name from NACM groups)
+sysrepo-gnxi-users remove --name alice
+sysrepo-gnxi-users remove --name alice --purge-nacm
 ```
 
-Verify the informations:
-```
-#Check information
-openssl x509 -noout -subject -issuer -in server.crt
-openssl x509 -noout -subject -issuer -in client.crt
+Passwords are never stored in plaintext: the utility hashes them into the `iana-crypt-hash` `crypt-hash` format — SHA-512-crypt (`$6$`) by default, with SHA-256-crypt (`$5$`) or MD5-crypt (`$1$`) selectable via `--hash`. Cleartext `$0$` values are rejected both by a YANG constraint of the module and by the authenticator. Stronger KDFs (Argon2id, bcrypt) are a possible future addition.
 
-# Verify chain certs
-openssl verify -CAfile ca.crt -show_chain client.crt
-openssl verify -CAfile ca.crt -show_chain server.crt
-```
+## Deviations from the gNMI specification
 
-# Get started
+| Area | Spec requirement | Implementation |
+|------|------------------|-----------------|
+| Path `origin` | identifies the data origin of a path, e.g. `openconfig` | the origins `openconfig` (also the default when unspecified) and `rfc7951` are supported and address the same sysrepo datastore, differing only in path naming (`rfc7951` emits module-qualified element names, `openconfig` bare local names, both forms are accepted on input), a YANG module annotated with `oc-ext:origin` is only addressable under the annotated origin, unannotated modules under all origins, any other origin is rejected with `UNIMPLEMENTED` |
+| Path element key values | arbitrary string key values | a key value containing both single and double quotes cannot be expressed (XPath 1.0 predicates have no escape mechanism) and is rejected with `INVALID_ARGUMENT` |
+| Encodings | target MUST support JSON | only `JSON_IETF` is supported, all other encodings are rejected with `UNIMPLEMENTED` |
+| `SubscriptionList.use_aliases` | alias expansion | aliases are not supported, the flag is ignored |
+| `GetRequest.use_models` | restrict the response to the listed models | rejected with `UNIMPLEMENTED` |
+| Get data types | CONFIG / STATE / ALL / OPERATIONAL | `CONFIG` reads the running datastore, the other types read the operational datastore (which also includes the configuration) |
+| `Set.union_replace` | union replace | rejected with `UNIMPLEMENTED` |
+| Set extensions | registered extensions | only the Commit extension is supported, all others are rejected with `UNIMPLEMENTED` |
+| `SubscriptionList.updates_only` | send only updates after establishment | rejected with `UNIMPLEMENTED` |
+| `TARGET_DEFINED` subscription mode | target chooses ON_CHANGE or SAMPLE | rejected with `UNIMPLEMENTED` |
+| `sample_interval` | 0 means the lowest interval possible for the target | 0 is clamped to the server minimum of 200 ms, intervals between 1 ns and 200 ms are rejected with `INVALID_ARGUMENT` |
+| `allow_aggregation` | aggregation of subscriptions | ignored, warning logged |
+| `qos` | DSCP marking | ignored, warning logged |
+| `suppress_redundant` | suppress unchanged values | ignored, warning logged |
+| `heartbeat_interval` | synthesize-on-change heartbeats | ignored, warning logged |
+| gNMI extensions | Master Arbitration, History, Depth, Config Subscription | not supported, rejected with `UNIMPLEMENTED` |
+| gRPC reflection | targets SHOULD register the server reflection service | not provided |
 
-* Server/client in INSECURE mode (no username/password) and no TLS connection
-```
-gnxi_server -f
-gnmi -addr localhost:50051 get /ietf-interfaces:interfaces-state
-```
+## Contributing
 
-* Server/client with TLS connection for encryption and authentication:
-```
-gnxi_server -k server.key -c server.crt -l4
-gnmi -addr localhost:50051 -certfile=client.crt -keyfile=client.key get /ietf-interfaces:interfaces-state
-```
+In case you want to contribute to the project, please follow the latest commit and coding style. To format the source code use `make format` target. Single and multi-line comments are both written in `//` style. For annotating files, classes, functions etc. use doxygen-style comments. Naming styles are combined, for classes and structures we use `PascalCase`, for macros and constants `UPPER_SNAKE_CASE`, for functions and variables `lower_snake_case` and for private members and private methods `lower_snake_case_` (ending with _).
 
-* Server/client with username/password + TLS connection for encryption only:
-```
-gnxi_server -k server.key -c server.crt --username cisco --password cisco -l4
-gnmi -addr localhost:50051 -cafile ca.crt -username cisco -password cisco get /ietf-interfaces:interfaces-state
-```
+## License
 
-# Clients
-
-Here is a list of gNMI clients, not all of them work because they don't all respect the specification.
-
-## gnmi clients for Capabilities, Set, Get:
-
-* Arista [gnmi](https://github.com/aristanetworks/goarista/tree/master/cmd/gnmi)
-* Openconfig [gnmi_cli](https://github.com/openconfig/gnmi)
-* Google [gnmi_capabilities](https://github.com/google/gnxi/tree/master/gnmi_capabilities), [gnmi_get](https://github.com/google/gnxi/tree/master/gnmi_get), [gnmi_set](https://github.com/google/gnxi/tree/master/gnmi_set)
-
-## gnmi clients for Subscribe (telemetry):
-
-* InfluxData [Telegraf](https://github.com/influxdata/telegraf)
-* Cisco [pipeline-gnmi](https://github.com/cisco-ie/pipeline-gnmi)
-* Openconfig [gnmi_collector](https://github.com/openconfig/gnmi/tree/master/cmd/gnmi_collector)
-* Nokia [pygnmi](https://github.com/nokia/pygnmi)
-
-Documentation and examples for:
-
-* [gnmi](https://github.com/aristanetworks/goarista/tree/master/cmd/gnmi) is provided [here](doc/gnmi_cli.md)
-* [Telegraf-gnmi](https://github.com/influxdata/telegraf) is provided [here](doc/telegraf-gnmi.md)
-* [pipeline-gnmi](https://github.com/influxdata/telegraf) is provided [here](doc/pipeline-gnmi.md)
-
-gNMI clients which should work:
-
-* [gnmi](https://github.com/aristanetworks/goarista/tree/master/cmd/gnmi)
-* [Telegraf-gnmi](https://github.com/influxdata/telegraf)
-
-
-# FAQ
-
-## Why does it use libyang rather than a JSON library?
-
-A JSON library would not be enough because JSON is not detailed enough and miss information required to build an XPATH (key of sysrepo datastore).
-
-Typically, in a JSON encoded format containing a list, you don't know which field would be the YANG key of the list element.
-
-Ex: /ietf-interfaces:interfaces/interface contains multiple leaves. "name" is the key but JSON does not give this information.
-
-## What is the problem with JSON and JSON_IETF encodings?
-
-Your gnmi client for a `get` or `subscribe` rpc must have yang models downloaded if it wants to recognize which is the key from a JSON list.
-
-Ex: Which field is the key for interface list ?
-
-```
-{
-"interface" : [
-  {
-     "admin-status" : "down",
-     "name" : "GigabitEthernet0/8/0",
-     "oper-status" : "down",
-     "phys-address" : "08:00:27:60:b7:12",
-     "speed" : "1000000",
-     "type" : "iana-if-type:ethernetCsmacd"
-  },
-  {
-     "admin-status" : "down",
-     "name" : "local0",
-     "oper-status" : "down",
-     "phys-address" : "00:00:00:00:00:00",
-     "speed" : "0",
-     "type" : "iana-if-type:ethernetCsmacd"
-  }
-]
-}
-```
-
-
-## What is the problem using different encoding to store xpath in a database?
-
-The problem is that all encodings do not agree on the type which must be used to store a value.
-For example:
-`/ietf-interfaces:interfaces/interface[name="eth0"]/statistics/octets` can be stored as a `uint64_t` with no encoding or as a `string` with JSON IETF encoding.
-
-## Why Protobuf/Binary/ASCII encoding are not supported?
-
-Protobuf, binary and ASCII encodings requires gNMI client and server to have a convention regarding the data exchanged.
-On the contrary, JSON IETF [RFC7951] and JSON are self describing, so both clients and server nows how data is encoded (Key:Value).
-
-## What is no encoding? When should I use it?
-
-No encoding means your value can be encoded in one of the following type i.e. string, int64, uint64, bool, bytes, float, Decimal64.
-This types are all supported types for a YANG leaf node.
-
-If you are using "No Encoding", or "Native Encoding", you must know that it is not part of gNMI specification.
-If you use this, you would receive a list of xpath and their value. (Though it is not supported for now).
-
-It should be used if:
-
-* Your gNMI client support raw types;
-* You are making a Get or Subscribe Request;
-* You are making a Set request with a XPATH qualifying a YANG leaf;
-* You want to exchange lighter messages (typically for telemetry).
-
-## Why do I need grpc 1.18.0 ?
-
-This server compiles with grpc 1.12.0 but as reported here https://github.com/grpc/grpc/pull/17500 , if we want to use TLS for authentication and no root certificate is specified on server side, there will be no checking of client certificate . Thus, anyone could access the server without authenticating.
-
-## Why linking statically grpc++ and protobuf by default ?
-
-Because grpc++ is not packaged on Centos and Ubuntu/Debian, and it takes a long time to compile it.
+This project is licensed under the Apache License 2.0, see the `./LICENSE` file for the full text. The codebase is derived from third-party code licensed under the Apache License 2.0 (Graphiant Inc., Yohan Pipereau — see the source file headers), which is why the Apache License is kept for the project as a whole.

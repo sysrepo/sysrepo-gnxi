@@ -1,5 +1,12 @@
-/*
+/**
+ * @file main.cpp
+ * @author Ondrej Kusnirik (kusnirik@cesnet.cz)
+ * @brief Main executable implementation
+ *
+ * @copyright
  * Copyright 2020 Yohan Pipereau
+ * Copyright 2025 Graphiant Inc.
+ * Copyright (c) 2026 CESNET, z.s.p.o.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,132 +21,263 @@
  * limitations under the License.
  */
 
-#include <iostream>
-#include <memory>
-#include <chrono>
+#include <charconv>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
 #include <getopt.h>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
 
-#include <grpcpp/grpcpp.h>
-#include <grpcpp/server.h>
-#include <grpcpp/server_builder.h>
+#include <grpcpp/security/server_credentials.h>
 
-#include "gnmi/gnmi.h"
-#include <security/authentication.h>
+#include <sysrepo.h>
+#include <sysrepo/netconf_acm.h>
+
+#include <sysrepo-cpp/Connection.hpp>
+#include <sysrepo-cpp/Session.hpp>
+#include <sysrepo-cpp/utils/exception.hpp>
+
+#include <security/auth.h>
+#include <security/credentials.h>
+#include <server_manager.h>
 #include <utils/log.h>
 
-using namespace std;
-
-void RunServer(string bind_addr, shared_ptr<ServerCredentials> cred)
+/**
+ * @brief Global state shared between the server and the signal handler.
+ *
+ */
+static struct
 {
-  ServerBuilder builder;
-  GNMIService gnmi("gnmi"); //gNMI Service
+    int pipefd[2];
 
-  builder.AddListeningPort(bind_addr, cred);
-  builder.RegisterService(&gnmi);
-  unique_ptr<Server> server(builder.BuildAndStart());
-  cout << "Using grpc " << grpc::Version() << endl;
+    // NACM subscriptions, alive while the server runs
+    sr_subscription_ctx_t *nacm_sub = nullptr;
+    sr_subscription_ctx_t *nacm_stats_sub = nullptr;
+    std::optional<sysrepo::Session> nacm_stats_sess;
+} g_state;
 
-  if (bind_addr.find(":") == string::npos) {
-    cout << "Server listening on " << bind_addr << ":443" << endl;
-  } else {
-    cout << "Server listening on " << bind_addr << endl;
-  }
-
-  server->Wait();
-}
-
-static void show_usage(string name)
+/**
+ * @brief Forward a received signal number to the main loop through the self-pipe.
+ *
+ * @param[in] signum Number of the received signal.
+ */
+extern "C" void signal_handler(int signum)
 {
-  cerr << "Usage: " << name << " <option(s)>\n"
-    << "Options:\n"
-    << "\t-h,--help\t\t\tShow this help message\n"
-    << "\t-u,--username USERNAME\t\tDefine connection username\n"
-    << "\t-p,--password PASSWORD\t\tDefine connection password\n"
-    << "\t-f,--force-insecure\t\tNo TLS connection, no password authentication\n"
-    << "\t-k,--private-key PRIVATE_KEY\tpath to server TLS private key\n"
-    << "\t-c,--cert CERTIFICATE\tpath to server TLS certificate\n"
-    << "\t-r,--ca CERTIFICATE\tpath to root certificate/CA certificate\n"
-    << "\t-l,--log-level LOG_LEVEL\tLog level\n"
-    << "\t\t 0 = all logging turned off\n"
-    << "\t\t 1 = log only error messages\n"
-    << "\t\t 2 = (default) log error and warning messages\n"
-    << "\t\t 3 = log error, warning and informational messages\n"
-    << "\t\t 4 = log everything, including development debug messages\n"
-    << "\t-b,--bind URI\t\t\tBind to an URI\n"
-    << "\t\t URI = PREFIX://IP:PORT\n"
-    << "\t\t URI = IP:PORT, default to dns:// prefix\n"
-    << "\t\t URI = IP, default to dns:// prefix and port 443\n"
-    << endl;
-}
-
-int main (int argc, char* argv[]) {
-  int c;
-  extern char *optarg;
-  int option_index = 0;
-  string bind_addr = "localhost:50051";
-  string username, password;
-  Log();
-  AuthBuilder auth;
-
-  static struct option long_options[] =
-  {
-    {"help", no_argument, 0, 'h'},
-    {"log-level", required_argument, 0, 'l'}, //log level
-    {"username", required_argument, 0, 'u'},
-    {"password", required_argument, 0, 'p'},
-    {"private-key", required_argument, 0, 'k'}, //private key
-    {"cert", required_argument, 0, 'c'}, //certificate chain
-    {"ca", required_argument, 0, 'r'}, //certificate chain
-    {"force-insecure", no_argument, 0, 'f'}, //insecure mode
-    {"bind", required_argument, 0, 'b'}, //insecure mode
-    {0, 0, 0, 0}
-  };
-
-  /*
-   * An option character followed by ('') indicates no argument
-   * An option character followed by (‘:’) indicates a required argument.
-   * An option character is followed by (‘::’) indicates an optional argument.
-   * Here: no argument after (h,f) ; mandatory argument after (p,u,l,b,c,k,r)
-   */
-  while ((c = getopt_long(argc, argv, "hfl:p:u:c:k:r:b:", long_options, &option_index))
-         != -1) {
-    switch (c)
+    if (write(g_state.pipefd[1], &signum, sizeof(signum)) < 0)
     {
-      case '?': //help
-      case 'h':
-        show_usage(argv[0]);
-        exit(0);
-        break;
-      case 'u': //username
-        auth.setUsername(string(optarg));
-        break;
-      case 'p': //password
-        auth.setPassword(string(optarg));
-        break;
-      case 'k': //server private key
-        auth.setKeyPath(string(optarg));
-        break;
-      case 'c': //server certificate
-        auth.setCertPath(string(optarg));
-        break;
-      case 'r': //CA/root certificate
-        auth.setRootCertPath(string(optarg));
-        break;
-      case 'l': //log level
-        Log::setLevel(atoi(optarg));
-        break;
-      case 'b': //binding address
-        bind_addr = optarg;
-        break;
-      case 'f': //force insecure connection
-        auth.setInsecure(true);
-        break;
-      default: /* You won't get there */
+        exit(2);
+    }
+}
+
+/**
+ * @brief Set up the signal handling for a graceful shutdown.
+ *
+ */
+void setup_signal_handler(void)
+{
+    // set up the signal handler
+    if (pipe(g_state.pipefd) < 0)
+    {
+        SLOG_FATAL("Failed to create signal handler pipe: ", strerror(errno));
         exit(1);
     }
-  }
 
-  RunServer(bind_addr, auth.build());
+    // block all signals for the main thread and other new threads
+    sigset_t set;
+    sigfillset(&set);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
 
-  return 0;
+    // register the signal handler
+    struct sigaction sa;
+    sa.sa_handler = &signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+}
+
+/**
+ * @brief Wait for a termination signal and shut the servers down.
+ *
+ * @param[in] manager Server manager to shut down.
+ */
+static void wait_for_terminate(ServerManager &manager)
+{
+    int signal = 0;
+
+    // unblock all signals for this thread
+    sigset_t set;
+    sigfillset(&set);
+    pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+
+    while (read(g_state.pipefd[0], &signal, sizeof(signal)) < 0)
+    {
+        // ignore interrupted system call
+    }
+
+    SLOG_DEBUG("Shutting down due to ", strsignal(signal), " signal");
+    manager.shutdown();
+}
+
+/**
+ * @brief Check netconf-acm is implemented, initialize NACM and its global
+ * stats provider (before any user session is created) and subscribe the global
+ * NACM stats provider.
+ *
+ * @param[in] sess Sysrepo session to initialize NACM over, must stay alive
+ * until stop_nacm().
+ * @param[in] conn Sysrepo connection for the stats provider session.
+ */
+static void start_nacm(sysrepo::Session &sess, sysrepo::Connection &conn)
+{
+    if (!sess.getContext().getModuleImplemented("ietf-netconf-acm"))
+    {
+        throw std::runtime_error("ietf-netconf-acm module is not implemented in sysrepo, "
+                                 "authorization (NACM) not available");
+    }
+
+    if (sr_nacm_init(sysrepo::getRawSession(sess), 0, &g_state.nacm_sub) != SR_ERR_OK)
+    {
+        throw std::runtime_error("NACM initialization failed (sr_nacm_init)");
+    }
+
+    // optional global NACM stats, succeed with no-op when another consumer
+    // (e.g. netopeer2) already provides them
+    g_state.nacm_stats_sess = conn.sessionStart(sysrepo::Datastore::Running);
+    if (sr_nacm_glob_stats_subscribe(sysrepo::getRawSession(*g_state.nacm_stats_sess), 0,
+            &g_state.nacm_stats_sub) != SR_ERR_OK)
+    {
+        throw std::runtime_error("NACM global stats subscribe failed");
+    }
+
+    SLOG_INFO("NACM initialized (ietf-netconf-acm), per-RPC sessions will be per-user checked");
+}
+
+/**
+ * @brief Undo start_nacm(): unsubscribe and destroy NACM.
+ *
+ */
+static void stop_nacm()
+{
+    if (g_state.nacm_stats_sub)
+    {
+        sr_unsubscribe(g_state.nacm_stats_sub);
+    }
+    if (g_state.nacm_sub)
+    {
+        sr_unsubscribe(g_state.nacm_sub);
+    }
+    sr_nacm_destroy();
+}
+
+constexpr const char *USAGE = R"(Usage:
+  sysrepo-gnxi [-l LOG_LEVEL]
+  sysrepo-gnxi -f [-l LOG_LEVEL]
+
+Options:
+  -h,--help                 Show help
+  -f,--force-insecure       Insecure connection (no TLS, no passwords)
+  -l,--log-level LOG_LEVEL  Logging level
+    0 = log fatal messages
+    1 = log error messages and all above
+    2 = log warning messages and all above
+    3 = (default) log informational messages and all above
+    4 = log debug messages and all above
+
+Server configuration is read from sysrepo.
+)";
+
+int main(int argc, char *argv[])
+{
+    int c, option_index = 0;
+    extern char *optarg;
+    bool insecure = false;
+
+    static struct option long_options[] = {{"help", no_argument, 0, 'h'},
+        {"force-insecure", no_argument, 0, 'f'}, {"log-level", required_argument, 0, 'l'},
+        {0, 0, 0, 0}};
+
+    while ((c = getopt_long(argc, argv, "hfl:", long_options, &option_index)) != -1)
+    {
+        switch (c)
+        {
+        case 'f': // force insecure connection
+            insecure = true;
+            break;
+        case 'l': // log level
+        {
+            int level = 0;
+            const auto [ptr, ec] = std::from_chars(optarg, optarg + std::strlen(optarg), level);
+            if (ec != std::errc() || *ptr != '\0' || level < 0 || level > 4)
+            {
+                std::cerr << "Invalid log level '" << optarg << "', expected 0-4\n" << USAGE;
+                exit(1);
+            }
+            slog::set_level(level);
+            break;
+        }
+        case '?': // help
+        case 'h':
+            std::cout << USAGE;
+            exit(0);
+        default: // unhandled option
+            std::cerr << USAGE;
+            exit(1);
+        }
+    }
+
+    setup_signal_handler();
+
+    try
+    {
+        sysrepo::Connection sr_conn;
+
+        // the config session also hosts the NACM subscriptions created by
+        // start_nacm(), so it must stay alive for the whole run of the server
+        auto config_sess =
+            std::make_optional<sysrepo::Session>(sr_conn.sessionStart(sysrepo::Datastore::Running));
+
+        std::shared_ptr<grpc::ServerCredentials> creds;
+        std::optional<ReloadableCredentials> reloadable;
+        if (insecure)
+        {
+            creds = grpc::InsecureServerCredentials();
+        }
+        else
+        {
+            // loads and validates the TLS material, throws when incomplete
+            reloadable.emplace(sr_conn);
+            reloadable->start();
+            creds = reloadable->credentials();
+
+            // initialize NACM before any user session is created
+            start_nacm(*config_sess, sr_conn);
+        }
+
+        auto auth = std::make_shared<Auth>(insecure, sr_conn, creds);
+
+        // declared after reloadable so that the credentials (and the shared
+        // TLS material state) outlive the servers using them
+        ServerManager manager(sr_conn, auth, creds);
+        creds.reset();
+
+        manager.start();
+
+        wait_for_terminate(manager);
+
+        SLOG_INFO("Server exited");
+        stop_nacm();
+    }
+    catch (const std::exception &exc)
+    {
+        SLOG_FATAL("Server aborted: ", exc.what());
+        stop_nacm();
+        exit(1);
+    }
+
+    return 0;
 }
